@@ -44,6 +44,69 @@ def predict(weekly_counts, title, horizon, windows, weights):
     return float(sum(weight * estimate for weight, estimate in zip(weights, estimates)))
 
 
+def recent_actual(weekly_counts, title, weeks=4):
+    counts = weekly_counts.loc[title].astype(float)
+    if len(counts) < weeks:
+        raise ValueError(f"직전 {weeks}주 기록이 부족합니다.")
+    return float(counts.tail(weeks).sum())
+
+
+def print_prediction_period(weekly_counts, horizon):
+    last_observed = pd.Timestamp(weekly_counts.columns.max())
+    period_start = last_observed + pd.Timedelta(days=7)
+    period_end = period_start + pd.Timedelta(weeks=horizon) - pd.Timedelta(days=1)
+    print(
+        "예측 기간: "
+        f"{period_start:%Y-%m-%d}~{period_end:%Y-%m-%d} ({HORIZON_LABEL})"
+    )
+
+
+def search_and_choose(weekly_counts, prompt):
+    while True:
+        query = input(prompt).strip()
+        if query.lower() == "q":
+            return None
+
+        matches = find_titles(weekly_counts, query)
+        if not matches:
+            print("일치하는 도서를 찾지 못했습니다.")
+            continue
+        return choose_title(matches)
+
+
+def predict_one(weekly_counts, horizon, windows, weights):
+    title = search_and_choose(weekly_counts, "도서 제목의 일부를 입력하세요 (종료: q): ")
+    if title is None:
+        return
+
+    prediction = predict(weekly_counts, title, horizon, windows, weights)
+    print(f"선택 도서: {title}")
+    print_prediction_period(weekly_counts, horizon)
+    print(f"예상 대출 건수: {prediction:.1f}건")
+
+
+def compare_two(weekly_counts, horizon, windows, weights):
+    first = search_and_choose(weekly_counts, "첫 번째 도서 제목의 일부를 입력하세요 (종료: q): ")
+    if first is None:
+        return
+
+    while True:
+        second = search_and_choose(weekly_counts, "두 번째 도서 제목의 일부를 입력하세요 (종료: q): ")
+        if second is None:
+            return
+        if second != first:
+            break
+        print("서로 다른 두 권을 선택해주세요.")
+
+    print_prediction_period(weekly_counts, horizon)
+    print("도서명\t\t직전 4주 실제 대출 건수\t향후 4주 예상 대출 건수\t예상 증감량")
+    for title in (first, second):
+        actual = recent_actual(weekly_counts, title, weeks=horizon)
+        prediction = predict(weekly_counts, title, horizon, windows, weights)
+        change = prediction - actual
+        print(f"{title}\t{actual:.1f}건\t\t{prediction:.1f}건\t\t\t{change:+.1f}건")
+
+
 def main():
     project = Path(__file__).resolve().parent
     model = joblib.load(project / "model.joblib")
@@ -53,30 +116,19 @@ def main():
     weights = model["weights"]
 
     while True:
-        query = input("도서 제목의 일부를 입력하세요 (종료: q): ").strip()
-        if query.lower() == "q":
+        print("1. 한 권 예측")
+        print("2. 두 권 비교")
+        menu = input("기능을 선택하세요 (종료: q): ").strip()
+
+        if menu.lower() == "q":
             return
-
-        matches = find_titles(weekly_counts, query)
-        if not matches:
-            print("일치하는 도서를 찾지 못했습니다.")
-            continue
-
-        title = choose_title(matches)
-        prediction = predict(weekly_counts, title, horizon, windows, weights)
-
-        last_observed = pd.Timestamp(weekly_counts.columns.max())
-        period_start = last_observed + pd.Timedelta(days=7)
-        period_dates = [period_start + pd.Timedelta(weeks=week) for week in range(horizon)]
-
-        print(f"선택 도서: {title}")
-        print(
-            "예측 기간: "
-            f"{period_dates[0]:%Y-%m-%d}부터 "
-            f"{period_dates[-1]:%Y-%m-%d}까지 ({HORIZON_LABEL})"
-        )
-        print(f"예상 대출 건수: {prediction:.1f}건")
-        return
+        if menu == "1":
+            predict_one(weekly_counts, horizon, windows, weights)
+            return
+        if menu == "2":
+            compare_two(weekly_counts, horizon, windows, weights)
+            return
+        print("1 또는 2를 선택해주세요.")
 
 
 if __name__ == "__main__":
